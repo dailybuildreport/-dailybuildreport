@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <!-- Версия приложения. Меняется при каждой публикации: по ней установленная
      на iPhone web-app понимает, что вышла новая версия, и обновляется сама. -->
-<meta name="app-version" content="2026.12.07.2">
+<meta name="app-version" content="2026.12.07.3">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Daily Build</title>
 <!-- Фирменный знак Daily Build. Пути относительные (./) — сайт работает и в корне домена,
@@ -1394,7 +1394,7 @@ html{scrollbar-gutter:stable}
                 <th title="Форшахта, % выполнения">Форш., %</th><th title="Выполнено захваток стены в грунте">СВГ, захв.</th>
                 <th title="План по захваткам СВГ">План СВГ</th><th title="Стена в грунте, м³ бетона">СВГ, м³</th>
                 <th title="Буронабивные сваи, всего">БНС, шт</th><th title="План по сваям, накопительно">План БНС</th>
-                <th title="Армокаркасов всего на площадке">Каркасы</th><th title="Откос: геотекстиль и дорожная сетка, м²">Сетка, м²</th>
+                <th title="Армокаркасов поставлено с завода">Каркасы</th><th title="Откос: геотекстиль и дорожная сетка, м²">Сетка, м²</th>
                 <th title="Откос: укрепление нагелями, м²">Нагели, м²</th>
                 <th title="Демонтаж форшахты, внутренняя сторона">Демонт., п.м.</th>
                 <th title="Демонтаж верха стены в грунте, внутренняя сторона">Верх СВГ, п.м.</th>
@@ -1710,6 +1710,8 @@ const SLOPE_M2_0 = T.slope_m2;
 /* Объём свай: 262 по утверждённому графику; с 20.11.2026 — 282 по РД
    (262 рабочие + 20 рабочих свай, использованных для испытаний). */
 const BNS_TOTAL_0 = T.bns_total;
+const cageSpare = (delivered, installed) =>
+  delivered == null || installed == null ? null : +(delivered - installed).toFixed(1);
 function computeA(rows){
   const a = JSON.parse(JSON.stringify(BASE));
   if(!rows.length) return a;
@@ -1827,13 +1829,13 @@ function computeA(rows){
   }
 
   /* --- армокаркасы: запас на площадке и темп поставки --- */
-  const cagRate = rateOf("cages_total", 7) ?? rateOf("cages_total", 14);
-  /* сводка без данных о каркасах не обнуляет запас: берётся последнее указанное значение */
-  const cg = [...R].reverse().find(r => r.cages_total != null && r.d <= f1.d) || f1;
-  a.cages = {total:cg.cages_total, spare:+(cg.cages_total - bFact - (cg.cages_in_work || 0)).toFixed(1), as_of:cg.d,
-    in_work:cg.cages_in_work ?? null, delivered:cg.cages_delivered ?? null,
+  const cagRate = rateOf("cages", 7) ?? rateOf("cages", 14);
+  /* Берём накопительную поставку с завода и выполненные сваи по поимённому перечню. */
+  const cg = [...R].reverse().find(r => r.cages != null && r.d <= f1.d) || f1;
+  a.cages = {total:cg.cages, spare:cageSpare(cg.cages, f1.bns_list ?? cg.bns_list), as_of:cg.d,
+    in_work:cg.cages_in_work ?? null,
     rate:+((cagRate ?? 0)).toFixed(2), rate_week:+((cagRate ?? 0) * 7).toFixed(1),
-    rate_week14:+((rateOf("cages_total", 14) ?? cagRate ?? 0) * 7).toFixed(1),
+    rate_week14:+((rateOf("cages", 14) ?? cagRate ?? 0) * 7).toFixed(1),
     need:+(bRem / bLeft).toFixed(2)};
 
   /* --- стена в грунте --- */
@@ -1897,11 +1899,11 @@ function computeA(rows){
     bns_from:baseOf("bns_rep"), bns_to:bFact, bns_d:bFact - baseOf("bns_rep"),
     fs_from:baseOf("fs_m3"), fs_to:f1.fs_m3, fs_d:+(f1.fs_m3 - baseOf("fs_m3")).toFixed(2),
     fs_pm_from:baseOf("fs_pm"), fs_pm_to:f1.fs_pm, fs_pm_d:+(f1.fs_pm - baseOf("fs_pm")).toFixed(2),
-    slope_from:baseOf("slope"), slope_to:f1.slope, cages_from:baseOf("cages_total"),
+    slope_from:baseOf("slope"), slope_to:f1.slope, cages_from:baseOf("cages"),
     nag_from:baseOf("slope_nag"), nag_to:f1.slope_nag, nag_d:null,
     soil_from:baseOf("soil_solid"), soil_to:a.soil.fact,
     soil_d:soilRows.length ? Math.round(a.soil.fact - baseOf("soil_solid")) : null,
-    slope_d:null, cages:cg.cages, cages_total:cg.cages_total, cages_d:null,
+    slope_d:null, cages:cg.cages, cages_d:null,
     days:spanDays, reports:rows.length,
     from:f0.wp_start, to:f1.wp_end,
     rep_from:f0.report_date, rep_to:f1.report_date
@@ -1923,7 +1925,7 @@ function computeA(rows){
   pairD("fs_pm_from","fs_pm_to","fs_pm_d",2);
   pairD("slope_from","slope_to","slope_d");
   pairD("nag_from","nag_to","nag_d");
-  pairD("cages_from","cages_total","cages_d");
+  pairD("cages_from","cages","cages_d");
   if(!soilRows.length){ a.period.soil_from = null; a.period.soil_to = null; a.period.soil_d = null; }
   /* раздел «Разработка, вывоз грунта» закрыт по геодезическому объёму, но попутный грунт
      от бурения свай и экскавации СВГ продолжает вывозиться — суммируем суточные объёмы */
@@ -2188,7 +2190,7 @@ function lateRisk(w){
 }
 
 /* ============ управленческий вывод ============ */
-function currentStatusHtml(rows, brief){
+function currentStatusHtml(rows){
   const r = rows[rows.length - 1];
   if(!r || !r.pile_test_status) return "";
   const items = [
@@ -2226,10 +2228,6 @@ function currentStatusHtml(rows, brief){
     ["Срок откоса", r.slope_deadline_note]
   ];
   if(r.bentonite_status) items.push(["Демобилизация", r.bentonite_status]);
-  const dn = r.data_notes || [];
-  if(brief && dn.length > 2) items.push(["Уточнение данных", dn.length + " " + plural(dn.length, "замечание", "замечания", "замечаний") +
-    " к сводке от " + dfull(r.d) + " — перечень в разделе «Риски», «Журнал проверки данных»"]);
-  else dn.forEach(n => items.push(["Уточнение данных", n]));
   return items.filter(([, value]) => value).map(([label,value]) => "<li><b>" + reportTextHtml(label) + "</b> — " + reportTextHtml(value) + "</li>").join("");
 }
 function renderVerdict(){
@@ -2253,7 +2251,7 @@ document.getElementById("verdict-body").innerHTML = `
         всего ${nb(A.fs.pm,1)} / ${fmt(A.fs.pm_total)} п.м. · ${nb(A.fs.pct,1)} % ·
         ${A.fs.pm_rem > 0 ? `остаток ${nb(A.fs.pm_rem,1)} п.м., последняя захватка` : `раздел выполнен полностью`}</li>
     ${LATE_ALL.map(lateVerdict).join("")}
-    ${currentStatusHtml(RS, true)}
+    ${currentStatusHtml(RS)}
     <li><b>Откос: геотекстиль и сетка</b> — за период ${A.period.slope_d ? dvs(A.period.slope_d) + " м²" : "без прироста"} ·
         всего ${fmt(A.slope.fact)} / ${fmt(A.slope.total)} м² ·
         ${nb(A.slope.fact / A.slope.total * 100,1)} % · ${A.slope.rem <= 0 ? "выполнено полностью" : A.slope.overdue
@@ -2269,7 +2267,7 @@ document.getElementById("verdict-body").innerHTML = `
     <li><b>Испытания свай</b> — завершены: ОК 4/4, АН 12/12, ОП 4/4${
         A.period.tests_d ? ", в выбранном периоде " + A.period.tests_d : ""} · учтены в объёме ${T.bns_total} шт.</li>
     <li><b>Армокаркасы</b> — за период ${A.period.cages_d ? dvs(A.period.cages_d) + " шт." : "без поставок"} ·
-        ${nb(A.period.cages_total, Number.isInteger(A.period.cages_total) ? 0 : 1)} шт. на площадке · свободный запас ${nb(A.cages.spare, Number.isInteger(A.cages.spare) ? 0 : 1)} шт. ·
+        ${nb(A.period.cages, Number.isInteger(A.period.cages) ? 0 : 1)} шт. поставлено с завода · свободный запас ${nb(A.cages.spare, Number.isInteger(A.cages.spare) ? 0 : 1)} шт. ·
         поставка ${nb(A.period.cages_week,1)} шт./нед.</li>
   </ul>`;
 }
@@ -2289,9 +2287,9 @@ function extraKpis(){
     tag:st.strut_ppr === false ? ["warn", "ППР на монтаж не представлен"] : ["neutral", "Процент готовности не рассчитывается"]});
   const cg = pick(r => r.cages_delivered != null);
   if(cg) out.push({name:"Армокаркасы БНС", key:"cages", abs:cg.cages_delivered, absUnit:"поступило с завода", c:"--s1",
-    sub:"В работе " + (cg.cages_in_work ?? "—") + " · по перечню устроено " + (cg.bns_list ?? "—") + " · свободный запас " + nb(Math.max(0, A.cages.spare), 0) +
+    sub:"В работе " + (cg.cages_in_work ?? "—") + " · по перечню устроено " + (cg.bns_list ?? "—") + " · свободный запас " + nb(A.cages.spare, Number.isInteger(A.cages.spare) ? 0 : 1) +
         " · поставка за период " + dvsPlain(A.period.cages_d || 0),
-    tag:A.cages.spare > 0 ? ["ok", "Запас " + nb(A.cages.spare,0) + " шт."] : ["warn", "Свободного запаса нет"]});
+    tag:A.cages.spare > 0 ? ["ok", "Запас " + nb(A.cages.spare, Number.isInteger(A.cages.spare) ? 0 : 1) + " шт."] : ["warn", "Свободного запаса нет"]});
   const ex = pick(r => r.exc_status);
   if(ex && ex.exc_total) out.push({name:ex.exc_name || "Разработка котлована", key:"exc", val:+(ex.exc_fact / ex.exc_total * 100).toFixed(1), c:"--s2",
     sub:fmt(ex.exc_fact) + " / " + nb(ex.exc_total, 2) + " м³ · остаток " + nb(ex.exc_total - ex.exc_fact, 2) + " м³ · план " +
@@ -2678,7 +2676,7 @@ function renderLog(){
     ${cell("СВГ, м³", r.dw_m3 === null ? "—" : fmt(r.dw_m3,0))}
     ${cell("БНС, шт", r.bns_rep === null ? "—" : r.bns_rep, "font-weight:600")}
     ${cell("План БНС", r.plan_bns === 0 ? "—" : nb(r.plan_bns_total,1), "color:var(--ink-3)")}
-    ${cell("Каркасы", r.cages_total == null ? "—" : nb(r.cages_total,1))}
+    ${cell("Каркасы", r.cages == null ? "—" : nb(r.cages,1))}
     ${cell("Сетка, м²", r.slope === null || r.slope === undefined ? "—" : fmt(r.slope))}
     ${cell("Нагели, м²", r.slope_nag == null ? "—" : fmt(r.slope_nag))}
     ${LATE_ALL.map(w => cell(w.short, r[w.key] == null ? "—" : nb(r[w.key], w.dec))).join("")}
@@ -2735,16 +2733,16 @@ if(A.bns.days > 0 || A.bns.dev < 0) risks.push(
    растёт, и запас, который падает, — разные ситуации. Средняя поставка
    «за период» их не различает (она сглаживает месяцы), поэтому направление
    берём сравнением с предыдущей сводкой — тем, что видит прораб. */
-if(A.cages.spare < A.bns.plan_week){
+if(A.cages.spare != null && A.cages.spare < A.bns.plan_week){
   /* поставка пошла дробными партиями — печатаем знак после запятой
      только там, где он есть, иначе 1,5 шт. превращались бы в «2 шт.» */
   const cg = v => nb(v, Number.isInteger(v) ? 0 : 1);
   const li = R.indexOf(RS[RS.length - 1]);
   let pSpare = null, pCages = null;
   for(let j = li - 1; j >= 0; j--)
-    if(R[j].cages_total != null && R[j].bns_rep != null){
-      pSpare = +(R[j].cages_total - R[j].bns_rep - (R[j].cages_in_work || 0)).toFixed(1);
-      pCages = R[j].cages_total; break;
+    if(R[j].cages != null && R[j].bns_list != null){
+      pSpare = cageSpare(R[j].cages, R[j].bns_list);
+      pCages = R[j].cages; break;
     }
   const dSpare = pSpare == null ? null : +(A.cages.spare - pSpare).toFixed(1);
   const dCages = pCages == null ? null : +(A.cages.total - pCages).toFixed(1);
@@ -3042,7 +3040,7 @@ function buildCH(){
    rateText:() => nb(A.bns.rate_week, 0) + " свай/нед.",
    sets:[{label:"План, накопительно", token:"--s2", fn:planBnsTotal, dashed:true, k:"bns_plan"},
          {label:"Факт, всего устроено", token:"--s4", key:"bns_rep", k:"bns"},
-         {label:"Каркасов, всего на площадке", token:"--s1", key:"cages_total", k:"cages"}]},
+         {label:"Армокаркасы, поставлено с завода", token:"--s1", key:"cages", k:"cages"}]},
   {id:"dw", name:"Стена в грунте", type:"time", unit:"захваток",
    x0:DW_START, x1:DW_PLAN_END,
    callout:{planFn:planZah, factKey:"dw_zah", unit:"захв."},
@@ -4252,8 +4250,8 @@ function renderReport(rp){
     {n:"Откос: геотекстиль и сетка", u:"м²", f:p.slope_from, t:p.slope_to, d:p.slope_d, tot:T.slope_m2, dec:0},
     ...(p.nag_to == null ? [] : [{n:"Откос: укрепление нагелями", u:"м²",
       f:p.nag_from, t:p.nag_to, d:p.nag_d, tot:T.slope_m2, dec:0}]),
-    {n:"Армокаркасы на площадке", u:"шт", f:p.cages_from, t:p.cages_total, d:p.cages_d, tot:null,
-     dec:(Number.isInteger(p.cages_from) && Number.isInteger(p.cages_total) && Number.isInteger(p.cages_d)) ? 0 : 1},
+    {n:"Армокаркасы с завода", u:"шт", f:p.cages_from, t:p.cages, d:p.cages_d, tot:null,
+     dec:(Number.isInteger(p.cages_from) && Number.isInteger(p.cages) && Number.isInteger(p.cages_d)) ? 0 : 1},
   ];
   LATE_ALL.forEach(w => { const v = lateVol(w, rp.rows, p.to); if(v) vols.push(v); });
   if(p.soil_haul) vols.push({n:"Вывоз грунта, попутный", u:"м³", f:null, t:null, d:p.soil_haul, tot:null, dec:0});
@@ -4322,7 +4320,7 @@ function renderReport(rp){
           rp.tech ? techText(rp.tech) + (rp.drillActive != null && rp.tech.drill ? "; из буровых установок в работе " + rp.drillActive + " ед." : "") +
                     (rp.techPartial ? " (в данных сводки указаны только эти позиции)" : "")
                   : "состав техники в сводках периода не указан"}</td></tr>
-        <tr><td class="txt nm">Армокаркасы</td><td class="num">${nOrDash(p.cages_total)} шт.</td><td class="txt">на площадке; свободный запас ${nb(a.cages.spare,0)} шт., поставка за период ${dOrDash(p.cages_d)}</td></tr>
+        <tr><td class="txt nm">Армокаркасы</td><td class="num">${nOrDash(p.cages, Number.isInteger(p.cages) ? 0 : 1)} шт.</td><td class="txt">поставлено с завода; свободный запас ${nb(a.cages.spare, Number.isInteger(a.cages.spare) ? 0 : 1)} шт., поставка за период ${dOrDash(p.cages_d)}</td></tr>
       </tbody></table></div>
     <h3 class="rep-h">Сводки, вошедшие в отчёт</h3>
     <div class="scroll"><table class="rep-t rep-log">
