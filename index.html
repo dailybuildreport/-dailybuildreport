@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <!-- Версия приложения. Меняется при каждой публикации: по ней установленная
      на iPhone web-app понимает, что вышла новая версия, и обновляется сама. -->
-<meta name="app-version" content="2026.12.16.7">
+<meta name="app-version" content="2026.12.16.8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>БЦ «Огни»</title>
 <!-- Фирменный знак БЦ «Огни». Пути относительные (./) — сайт работает и в корне домена,
@@ -1589,6 +1589,13 @@ const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).
 const last = R[R.length-1];
 const DAY = 864e5, tms = s => new Date(s + "T00:00:00Z").getTime();
 const iso = t => new Date(t).toISOString().slice(0,10);
+function requiredPerWeek(remaining, asOf, target){
+  if(!Number.isFinite(remaining) || remaining <= 0 || !asOf || !target) return null;
+  const daysLeft = (tms(target) - tms(asOf)) / DAY;
+  return daysLeft > 0 ? remaining / (daysLeft / 7) : null;
+}
+const weeklyRateText = (rate, unit, decimals = 1) =>
+  rate == null ? "—" : nb(rate, decimals) + " " + unit + "/нед.";
 
 document.getElementById("m-date").textContent = dfull(last.d);
 document.getElementById("m-crew").textContent = `${last.itr_d + last.itr_n + last.wrk_d + last.wrk_n} (ИТР ${last.itr_d + last.itr_n} / раб. ${last.wrk_d + last.wrk_n})`;
@@ -1678,7 +1685,7 @@ function planBns(t){
    Испытательные сваи входят в начальный факт, поэтому масштабируем только рабочие. */
 const planBnsTotal = (t, total = T.bns_total) =>
   +(T.tested + planBns(t) * (total - T.tested) / T.bns_plan_total).toFixed(2);
-const bnsPlanRdNote = "Расчётный план на 282 сваи построен пропорционально действующему недельному графику. Нагонный график подрядчик не представил.";
+const bnsPlanRdNote = "Расчётный план на 282 сваи построен пропорционально базовому недельному графику. Нагонный график подрядчик не представил.";
 const planWeekVol = s => { const w = WEEKS.find(x => tms(x[0]) === s); return w ? w[1] : null; };
 
 /* ============ ФАКТИЧЕСКОЕ ОТСТАВАНИЕ ПО ГРАФИКУ (БНС) ============
@@ -1819,11 +1826,10 @@ function computeA(rows){
   const bFact = f1.bns_rep, bPlan = +planBnsTotal(endT).toFixed(2);
   const b14 = rateOf("bns_rep",14), b7 = rateOf("bns_rep",7);
   const bAvg = (bFact - baseOf("bns_rep")) / spanDays;
-  const bRem = T.bns_total - bFact;
+  const bRem = Math.max(0, T.bns_total - bFact);
   /* плановый недельный объём той недели графика, в которой закончился отчётный период */
   const curWkVol = (function(){ for(const [ws, v] of WEEKS){ const st = tms(ws);
       if(endT >= st && endT <= st + 6*DAY) return v; } return 14; })();
-  const bLeft = Math.max(1, Math.round((tms(T.bns_deadline) - endT) / DAY));
   /* база прогноза — полные плановые недели; скользящие окна оставлены справочно */
   const bWk = bnsWeeks(endT);
   const bSteady = bWk.length >= 4 ? bWk.slice(-3) : bWk.length >= 2 ? bWk.slice(1) : bWk;
@@ -1854,7 +1860,7 @@ function computeA(rows){
   Object.assign(a.bns, {fact:bFact, plan:bPlan, dev:+(bFact - bPlan).toFixed(1),
     days:+((bFact - bPlan) / (curWkVol / 7)).toFixed(1), avg:+bAvg.toFixed(2),
     r14:+(b14 ?? bAvg).toFixed(2), r7:+(b7 ?? b14 ?? bAvg).toFixed(2),
-    need:+(bRem / bLeft).toFixed(2), rem:bRem, days_left:bLeft, eta:bEta,
+    rem:bRem, eta:bEta,
     slip:bEta ? Math.round((tms(bEta) - tms(T.bns_deadline)) / DAY) : null,
     /* rate / rate_week_base — база прогноза (полные плановые недели, см. комментарий выше).
        rate_week — фактический темп ИМЕННО выбранного периода: он и выводится в интерфейсе. */
@@ -1871,7 +1877,6 @@ function computeA(rows){
     peak_n:WEEKS.filter(w => w[1] === Math.max(...WEEKS.map(x => x[1]))).length,
     eta_best:bEtaBest,
     slip_best:bEtaBest ? Math.round((tms(bEtaBest) - tms(T.bns_deadline)) / DAY) : null,
-    need_week:+((bRem / bLeft) * 7).toFixed(1),
     working:f1.bns_list});
   /* days — фактическое отставание по графику (+ отставание, − опережение),
      plan_date — дата, к которой график требовал достигнутый объём */
@@ -1895,6 +1900,10 @@ function computeA(rows){
       slip_plan:eta ? Math.round((tms(eta) - tms(T.bns_deadline)) / DAY) : null});
   }
 
+  const bTarget = scheduleEta || (a.bns.eta_src === "report" ? a.bns.eta_plan : T.bns_deadline);
+  Object.assign(a.bns, {target_date:bTarget, plan_deadline:scheduleEta ? null : T.bns_deadline,
+    need_week:requiredPerWeek(bFact == null ? null : bRem, f1.wp_end, bTarget)});
+
   /* --- армокаркасы: запас на площадке и темп поставки --- */
   const cagRate = rateOf("cages", 7) ?? rateOf("cages", 14);
   /* Берём накопительную поставку с завода и выполненные сваи по поимённому перечню. */
@@ -1902,21 +1911,19 @@ function computeA(rows){
   a.cages = {total:cg.cages, spare:cageSpare(cg.cages, f1.bns_list ?? cg.bns_list), as_of:cg.d,
     in_work:cg.cages_in_work ?? null,
     rate:+((cagRate ?? 0)).toFixed(2), rate_week:+((cagRate ?? 0) * 7).toFixed(1),
-    rate_week14:+((rateOf("cages", 14) ?? cagRate ?? 0) * 7).toFixed(1),
-    need:+(bRem / bLeft).toFixed(2)};
+    rate_week14:+((rateOf("cages", 14) ?? cagRate ?? 0) * 7).toFixed(1)};
 
   /* --- стена в грунте --- */
   const zFact = f1.dw_zah, zPlan = +planZah(endT).toFixed(2);
   const zAvg = (zFact - baseOf("dw_zah")) / spanDays;
   const zRem = 44 - zFact;
-  const zLeft = Math.max(1, Math.round((tms(BASE.dw.plan_end) - endT) / DAY));
+  const zNeed = requiredPerWeek(zRem, f1.wp_end, BASE.dw.plan_end);
   const zEta = zAvg > 0 ? iso(endT + Math.round(zRem / zAvg) * DAY) : null;
   Object.assign(a.dw, {fact:zFact, plan:zPlan, dev:+(zFact - zPlan).toFixed(1),
     days:+((zFact - zPlan) / (2.5/7)).toFixed(1), avg:+zAvg.toFixed(3),
-    avg_week:+(zAvg * 7).toFixed(2), need:+(zRem / zLeft).toFixed(3),
-    need_week:+(zRem / zLeft * 7).toFixed(2), eta:zEta,
+    avg_week:+(zAvg * 7).toFixed(2), need_week:zNeed, eta:zEta,
     slip:zEta ? Math.round((tms(zEta) - tms(BASE.dw.plan_end)) / DAY) : null,
-    rem:zRem, days_left:zLeft,
+    rem:zRem,
     r7:+((rateOf("dw_zah",7) ?? zAvg) * 7).toFixed(2),
     r14:+((rateOf("dw_zah",14) ?? zAvg) * 7).toFixed(2),
     m3:f1.dw_m3});
@@ -1926,19 +1933,18 @@ function computeA(rows){
     pm_rem:+(a.fs.pm_total - f1.fs_pm).toFixed(1)});
   const sl = f1.slope ?? 0, slDl = f1.slope_deadline || BASE.slope.deadline;
   a.slope.deadline = slDl;
-  const slLeft = Math.max(1, Math.round((tms(slDl) - endT) / DAY));
   const slRem = +(a.slope.total - sl).toFixed(0);
-  const slNeed = +(slRem / slLeft).toFixed(1);
+  const slNeed = requiredPerWeek(slRem, f1.wp_end, slDl);
   /* два темпа: с открытия вида работ 28.08 и за последние 7 суток.
      Первый включает пусковую смену 28–30.08 (392 м² за 3 суток), второй — только текущую неделю. */
   const sl7 = rateOf("slope", 7), slAll = rateOf("slope", 30);
   const slEta = r => (r && r > 0) ? iso(endT + Math.round(slRem / r) * DAY) : null;
   const slPeriod = +(((sl - (baseOf("slope") ?? 0)) / spanDays)).toFixed(1);
-  Object.assign(a.slope, {fact:sl, rem:slRem, days_left:slLeft, need:slNeed, avg_period:slPeriod,
+  Object.assign(a.slope, {fact:sl, rem:slRem, need_week:slNeed, avg_period:slPeriod,
     overdue:(endT >= tms(slDl) && slRem > 0), moved:(slDl !== SLOPE_DL0),
     r7:+((sl7 ?? 0)).toFixed(1), avg:+((slAll ?? 0)).toFixed(1),
     eta7:slEta(sl7), eta_avg:slEta(slAll),
-    ok:(slAll ?? 0) >= slNeed,
+    ok:slRem <= 0 || slNeed != null && (slAll ?? 0) * 7 >= slNeed,
     shifts:+(slRem / a.slope.burst).toFixed(1)});
 
   /* Нагели — вторая часть того же раздела по той же площади 1 127 м².
@@ -1950,8 +1956,7 @@ function computeA(rows){
   a.nag = ng == null ? null : {
     fact:ng, total:a.slope.total, rem:ngRem,
     pct:+(ng / a.slope.total * 100).toFixed(1),
-    deadline:slDl, days_left:slLeft,
-    need:ngRem > 0 ? +(ngRem / slLeft).toFixed(1) : 0,
+    deadline:slDl, need_week:requiredPerWeek(ngRem, f1.wp_end, slDl),
     avg_period:+(((ng - (baseOf("slope_nag") ?? ng)) / spanDays)).toFixed(1),
     r7:+((ng7 ?? 0)).toFixed(1), avg:+((ngAll ?? 0)).toFixed(1),
     eta7:ngEta(ng7), eta_avg:ngEta(ngAll),
@@ -2101,13 +2106,13 @@ function lateFacts(w, rows, endTo){
   const fact = f1[w.key];
   const span = Math.max(1, Math.round((tms(f1.wp_end) - tms(f0.wp_start)) / DAY) + 1);
   const rem  = +(w.total - fact).toFixed(2);
-  const left = Math.max(1, Math.round((tms(w.deadline) - tms(endTo)) / DAY));
   const rate = +((fact - from) / span).toFixed(2);
   const eta  = (vals.length > 1 && rate > 0 && rem > 0)
     ? iso(tms(endTo) + Math.round(rem / rate) * DAY) : null;
   const overdue = rem > 0 && tms(endTo) > tms(w.deadline);
   return {from:from, fact:fact, d:+(fact - from).toFixed(2), rem:rem, rate:rate,
-          need:overdue ? null : +(rem / left).toFixed(2), eta:eta,
+          rate_week:(fact - from) / span * 7,
+          need_week:requiredPerWeek(rem, endTo, w.fc_report || w.deadline), eta:eta,
           overdue:overdue, over_days:overdue ? Math.round((tms(endTo) - tms(w.deadline)) / DAY) : 0,
           slip:eta ? Math.round((tms(eta) - tms(w.deadline)) / DAY) : null,
           pct:+(fact / w.total * 100).toFixed(1),
@@ -2159,10 +2164,10 @@ function lateWork(w){
   return {n:w.name, c:w.token, plan:"—", fact:nb(f.fact, w.dec) + " " + w.unit,
     dev:f.rem > 0 ? "остаток " + nb(f.rem, w.dec) + " " + w.unit : "выполнено полностью",
     days:f.overdue ? "+" + nb(f.over_days, 0) : "—",
-    rate:f.rate > 0 ? nb(f.rate, 2) + " " + w.unit + "/сут." : "—",
-    need:f.overdue ? "срок истёк" : f.rem > 0 ? nb(f.need, 2) + " " + w.unit + "/сут." : "—",
+    rate:f.rate_week > 0 ? weeklyRateText(f.rate_week, w.unit, 2) : "—",
+    need:weeklyRateText(f.need_week, w.unit, 2),
     pd:dfull(w.deadline) + (f.overdue ? " (договор)" : ""),
-    eta:f.overdue && w.fc_report ? dfull(w.fc_report) + " (сводка)" + (f.eta ? "; расчёт " + dfull(f.eta) : "")
+    eta:f.rem > 0 && w.fc_report ? dfull(w.fc_report) + " (сводка)" + (f.eta ? "; расчёт " + dfull(f.eta) : "")
       : f.eta ? dfull(f.eta) : "—",
     cls:f.rem <= 0 ? "ok" : f.overdue ? "crit" : (f.slip == null ? "neutral" : (f.slip <= 0 ? "ok" : "crit")),
     ev:f.rem <= 0 ? "Выполнено"
@@ -2218,8 +2223,8 @@ function lateRisk(w){
     return [w.name + " · прогноз позже срока", "Высокий", "--crit",
       "Факт " + nb(f.fact, w.dec) + " из " + nb(w.total, w.dec) + " " + w.unit +
       ", темп " + nb(f.rate, 2) + " " + w.unit + "/сут. Прогноз " + dfull(f.eta) +
-      " при сроке " + dfull(w.deadline) + " — требуется " +
-      nb(f.need, 2) + " " + w.unit + "/сут." + contractNote];
+      " при сроке " + dfull(w.deadline) +
+      (f.need_week == null ? "." : ". До " + dfull(w.fc_report || w.deadline) + " требуется " + weeklyRateText(f.need_week, w.unit, 2) + ".") + contractNote];
   if(f.started && f.fact === 0){
     const prep = latePrepTxt(w);
     return [w.name + (prep ? " · объём к предъявлению не набран" : " · работы не начаты"),
@@ -2227,7 +2232,7 @@ function lateRisk(w){
       "Договорный старт " + dfull(w.start) + " наступил, объём к предъявлению не набран" +
       (prep ? ": на участке идёт " + prep : "") +
       (/\.$/.test(prep || "") ? " " : ". ") +
-      "До срока " + dfull(w.deadline) + " требуется " + nb(f.need, 2) + " " + w.unit + "/сут."];
+      (f.need_week == null ? "" : "До " + dfull(w.fc_report || w.deadline) + " требуется " + weeklyRateText(f.need_week, w.unit, 2) + ".")];
   }
   return null;
 }
@@ -2259,7 +2264,7 @@ function currentStatusHtml(rows){
        bnsStall(r) ? "прогноз " + BNS_NO_ETA
          : (scheduleEta || r.bns_forecast_report)
            ? "ожидаемое завершение " + (scheduleEta ? "по сводному графику " : "по сводке ") +
-               dfull(scheduleEta || r.bns_forecast_report) + " при плановом " + dfull(T.bns_deadline)
+               dfull(scheduleEta || r.bns_forecast_report)
            : ""].filter(Boolean).join("; ")],
     ["БНС: декабрь", r.bns_dec_plan == null ? "" : "ориентир на конец декабря " + r.bns_dec_plan + " шт., факт за декабрь " +
       r.bns_dec_fact + " шт., остаток до декабрьского ориентира " + r.bns_dec_rem_report + " шт."],
@@ -2285,8 +2290,9 @@ document.getElementById("verdict-body").innerHTML = `
   <ul class="v-list">
     <li><b>Устройство свай</b> — за период ${dvs(A.period.bns_d)} шт. · всего ${A.bns.fact} / ${T.bns_total} шт. ·
         отставание по графику ${sutSign(A.bns.days)}, по объёму ${nb(Math.max(0, A.bns.short),0)} ${plural(Math.max(0, A.bns.short),"свая","сваи","свай")} ·
-        фактический темп ${nb(A.bns.rate_week,1)} свай/нед., требуемый ${nb(A.bns.need_week,1)} (лучшая неделя ${A.bns.best_week ?? "—"}) ·
-        плановое завершение ${dfull(T.bns_deadline)} · прогноз завершения: ${bnsEtaTxt(A.bns)}${
+        фактический темп ${weeklyRateText(A.bns.rate_week, "свай")} (лучшая неделя ${A.bns.best_week ?? "—"})${
+        A.bns.need_week == null ? "" : " · до " + dfull(A.bns.target_date) + " требуется " + weeklyRateText(A.bns.need_week, "свай")} ·
+        прогноз завершения ${bnsEtaTxt(A.bns)}${
         T.bns_total > BNS_TOTAL_0 ? " · объём " + T.bns_total + " по РД (" + T.bns_working_rd + " рабочих + " + T.tested + " для испытаний) · расчётный план на " + T.bns_total + " свай" : ""}</li>
     <li><b>Стена в грунте</b> — за период ${dvs(A.period.zah_d)} ${plural(A.period.zah_d,"захватка","захватки","захваток")}${
         A.period.m3_d == null ? "" : " и " + dvs(A.period.m3_d,2) + " м³"} · всего ${A.dw.fact} / 44 ·
@@ -2304,14 +2310,14 @@ document.getElementById("verdict-body").innerHTML = `
         всего ${fmt(A.slope.fact)} / ${fmt(A.slope.total)} м² ·
         ${nb(A.slope.fact / A.slope.total * 100,1)} % · ${A.slope.rem <= 0 ? "выполнено полностью" : A.slope.overdue
           ? "срок " + dshort(A.slope.deadline) + " истёк, остаток " + fmt(A.slope.rem) + " м² — требуется решение о новом сроке"
-          : "нужно " + nb(A.slope.need,1) + " м²/сут. до " + dshort(A.slope.deadline) + ", факт " + nb(A.slope.r7,1)}${
+          : "нужно " + weeklyRateText(A.slope.need_week, "м²") + " до " + dshort(A.slope.deadline) + ", факт " + weeklyRateText(A.slope.r7 * 7, "м²")}${
         A.slope.moved ? " · срок перенесён с " + dshort(SLOPE_DL0) + " на " + dfull(A.slope.deadline) : ""}</li>
     ${!A.nag ? "" : `<li><b>Откос: укрепление нагелями</b> — за период ${A.period.nag_d ? dvs(A.period.nag_d) + " м²" : "без прироста"} ·
         всего ${fmt(A.nag.fact)} / ${fmt(A.nag.total)} м² · ${nb(A.nag.pct,1)} % · ${A.nag.rem <= 0
           ? "часть раздела выполнена полностью"
           : A.nag.overdue
             ? "срок " + dshort(A.nag.deadline) + " истёк, остаток " + fmt(A.nag.rem) + " м²"
-            : "нужно " + nb(A.nag.need,1) + " м²/сут. до " + dshort(A.nag.deadline) + ", факт " + nb(A.nag.r7,1)}</li>`}
+            : "нужно " + weeklyRateText(A.nag.need_week, "м²") + " до " + dshort(A.nag.deadline) + ", факт " + weeklyRateText(A.nag.r7 * 7, "м²")}</li>`}
     <li><b>Испытания свай</b> — завершены: ОК 4/4, АН 12/12, ОП 4/4${
         A.period.tests_d ? ", в выбранном периоде " + A.period.tests_d : ""} · учтены в объёме ${T.bns_total} шт.</li>
     <li><b>Армокаркасы</b> — за период ${A.period.cages_d ? dvs(A.period.cages_d) + " шт." : "без поставок"} ·
@@ -2339,9 +2345,11 @@ function extraKpis(){
         " · поставка за период " + dvsPlain(A.period.cages_d || 0),
     tag:A.cages.spare > 0 ? ["ok", "Запас " + nb(A.cages.spare, Number.isInteger(A.cages.spare) ? 0 : 1) + " шт."] : ["warn", "Свободного запаса нет"]});
   const ex = pick(r => r.exc_status);
+  const excNeed = ex && requiredPerWeek(ex.exc_total - ex.exc_fact, ex.wp_end, ex.exc_end);
   if(ex && ex.exc_total) out.push({name:ex.exc_name || "Разработка котлована", key:"exc", val:+(ex.exc_fact / ex.exc_total * 100).toFixed(1), c:"--s2",
     sub:fmt(ex.exc_fact) + " / " + nb(ex.exc_total, 2) + " м³ · остаток " + nb(ex.exc_total - ex.exc_fact, 2) + " м³ · план " +
-        dshort(ex.exc_start) + " — " + dfull(ex.exc_end) + " (договор)",
+        dshort(ex.exc_start) + " — " + dfull(ex.exc_end) + " (договор)" +
+        (excNeed == null ? "" : " · требуется " + weeklyRateText(excNeed, "м³")),
     tag:ex.exc_ppr === false ? ["crit", "ППР не представлен"] : ["neutral", "Детальный график представлен"]});
   else if(ex) out.push({name:"Разработка котлована", key:"exc", abs:"—", absUnit:ex.exc_status, c:"--s2",
     sub:"План " + dshort(ex.exc_start) + " — " + dfull(ex.exc_end) + " (договор) · " +
@@ -2375,7 +2383,7 @@ const kpis = [
   {name:"БНС — рабочие сваи", key:"bns", cp:true, pl:+(A.bns.plan / T.bns_total * 100).toFixed(1),
    val:+(A.bns.fact / T.bns_total * 100).toFixed(1), c:"--s4",
    sub: A.bns.fact + " / " + T.bns_total + " свай · за период " + dvsPlain(A.period.bns_d) + " · план " + nb(A.bns.plan,0) +
-        " · плановое завершение " + dfull(T.bns_deadline) + " · прогноз: " + bnsEtaTxt(A.bns) +
+        " · прогноз " + bnsEtaTxt(A.bns) +
         (T.bns_total > BNS_TOTAL_0 ? " · расчётный план" : ""),
    tag:[A.bns.days > 0 ? "crit" : "ok", A.bns.days > 0
      ? "Отставание по графику " + sutSign(A.bns.days) + " · " + nb(A.bns.short,0) + " " + plural(A.bns.short,"свая","сваи","свай")
@@ -2391,19 +2399,19 @@ const kpis = [
   ...LATE_ALL.flatMap(w => lateKpi(w, w.key)),
   {name:"Откос: геотекстиль и сетка", key:"slope", val:+(A.slope.fact / A.slope.total * 100).toFixed(1), c:"--s7",
    sub: fmt(A.slope.fact) + " / " + fmt(A.slope.total) + " м² · за период " + dvsPlain(A.period.slope_d) + " м² · остаток " + fmt(A.slope.rem) + " м²",
-   tag:[A.slope.rem <= 0 || !A.slope.overdue && A.slope.r7 >= A.slope.need ? "ok" : A.slope.overdue ? "crit" : "warn",
+   tag:[A.slope.rem <= 0 || !A.slope.overdue && A.slope.need_week != null && A.slope.r7 * 7 >= A.slope.need_week ? "ok" : A.slope.overdue ? "crit" : "warn",
         A.slope.rem <= 0 ? "Выполнено полностью" : A.slope.overdue
           ? "Срок " + dshort(A.slope.deadline) + " истёк · остаток " + fmt(A.slope.rem) + " м²"
-          : "Нужно " + nb(A.slope.need,1) + " м²/сут. до " + dshort(A.slope.deadline) +
-            " · факт за 7 сут. " + nb(A.slope.r7,1)]},
+          : "Нужно " + weeklyRateText(A.slope.need_week, "м²") + " до " + dshort(A.slope.deadline) +
+            " · факт за 7 сут. " + weeklyRateText(A.slope.r7 * 7, "м²")]},
   /* Нагели: карточка появляется только когда показатель есть в сводках. */
   ...(A.nag ? [{name:"Откос: укрепление нагелями", key:"nag", val:A.nag.pct, c:"--s7",
    sub: fmt(A.nag.fact) + " / " + fmt(A.nag.total) + " м² · за период " + dvsPlain(A.period.nag_d) + " м² · остаток " + fmt(A.nag.rem) + " м²",
-   tag:[A.nag.rem <= 0 ? "ok" : A.nag.overdue ? "crit" : A.nag.r7 >= A.nag.need ? "ok" : "warn",
+   tag:[A.nag.rem <= 0 ? "ok" : A.nag.overdue ? "crit" : A.nag.need_week != null && A.nag.r7 * 7 >= A.nag.need_week ? "ok" : "warn",
         A.nag.rem <= 0 ? "Выполнено полностью"
           : A.nag.overdue ? "Срок " + dshort(A.nag.deadline) + " истёк · остаток " + fmt(A.nag.rem) + " м²"
-          : "Нужно " + nb(A.nag.need,1) + " м²/сут. до " + dshort(A.nag.deadline) +
-            " · факт за 7 сут. " + nb(A.nag.r7,1)]}] : []),
+          : "Нужно " + weeklyRateText(A.nag.need_week, "м²") + " до " + dshort(A.nag.deadline) +
+            " · факт за 7 сут. " + weeklyRateText(A.nag.r7 * 7, "м²")]}] : []),
   {name:"Вырезка газовой трубы", key:"gas", val:+(A.gas.fact / A.gas.total * 100).toFixed(1), c:"--s5",
    sub: fmt(A.gas.fact) + " / " + fmt(A.gas.total) + " п.м. · остаток " + fmt(A.gas.rem) + " п.м. · суточных сводок нет",
    tag:["neutral", "Выполняется по ходу основных работ"]},
@@ -2444,7 +2452,7 @@ const works = [
    s:"Открыт 28.08. " + (A.slope.moved
      ? "Срок перенесён с " + dshort(SLOPE_DL0) + " на " + dfull(A.slope.deadline) + ". " : "") + (A.slope.overdue
      ? "Срок " + dshort(A.slope.deadline) + " истёк, остаток " + fmt(A.slope.rem) + " м². "
-     : "До " + dshort(A.slope.deadline) + " требуется " + nb(A.slope.need,1) + " м²/сут. ") + "За период — " + nb(A.slope.avg_period,1) + " м²/сут., за последние 7 суток — " + nb(A.slope.r7,1) + "."},
+     : "До " + dshort(A.slope.deadline) + " требуется " + weeklyRateText(A.slope.need_week, "м²") + " ") + "За период — " + nb(A.slope.avg_period,1) + " м²/сут., за последние 7 суток — " + nb(A.slope.r7,1) + "."},
   {n:"Вырезка газовой трубы", k:"gas", u:"п.м.", tot:A.gas.total, f:A.gas.fact, d:A.period.gas_d, c:"--s5", dec:0,
    s:"Попутная работа, отдельный срок не задан, на конечные сроки не влияет. Суточных сводок по этому виду работ нет, поэтому прирост за период не рассчитывается."},
   {n:"Испытания свай (ОК/АН/ОП)", k:"tests", u:"шт", tot:20, f:20, d:A.period.tests_d, c:"--s6", dec:0,
@@ -2483,8 +2491,8 @@ const sched = [
    dev:(A.bns.short > 0 ? "отставание " + nb(A.bns.short,0) : A.bns.short < 0 ? "опережение " + nb(-A.bns.short,0) : "0") + " шт.",
    days:A.bns.days == null ? "—" : (A.bns.days > 0 ? "+" : A.bns.days < 0 ? "−" : "") + nb(Math.abs(A.bns.days),0),
    rate:nb(A.bns.rate_week,1) + " шт./нед. (лучшая неделя " + (A.bns.best_week ?? "—") + ")",
-   need:nb(A.bns.need_week,1) + " шт./нед.",
-   pd:dfull(T.bns_deadline), eta:A.bns.suspended ? "не определён" : bnsEtaTxt(A.bns),
+   need:weeklyRateText(A.bns.need_week, "шт."),
+   pd:dfull(A.bns.plan_deadline), eta:A.bns.suspended ? "не определён" : bnsEtaTxt(A.bns),
    cls:A.bns.days > 0 ? "crit" : "ok",
    ev:A.bns.days > 0 ? "Отставание +" + nb(A.bns.days,0) + " сут."
      : A.bns.days < 0 ? "Опережение " + nb(-A.bns.days,0) + " сут." : "В графике"},
@@ -2493,22 +2501,22 @@ const sched = [
      : (A.dw.dev>0?"+":"") + nb(A.dw.dev, Number.isInteger(A.dw.dev)?0:1) + " захв.",
    days:A.dw.rem <= 0 ? "—" : (A.dw.days > 0 ? "−" : "+") + nb(Math.abs(A.dw.days),1),
    rate:nb(A.dw.avg_week,2) + " захв./нед.",
-   need:A.dw.rem <= 0 ? "—" : nb(A.dw.need_week,2) + " захв./нед.",
+   need:weeklyRateText(A.dw.need_week, "захв.", 2),
    pd:dfull(A.dw.plan_end), eta:A.dw.rem <= 0 ? "выполнена" : dfull(A.dw.eta),
    cls:"ok", ev:A.dw.rem <= 0 ? "Выполнена" : slipTag(A.dw.slip)},
   {n:"Откос: геотекстиль и сетка", c:"--s7", plan:"—", fact:fmt(A.slope.fact) + " м²",
    dev:A.slope.rem <= 0 ? "выполнено полностью" : "остаток " + fmt(A.slope.rem) + " м²", days:"—",
-   rate:nb(A.slope.r7,1) + " м²/сут. (7 сут.)",
-   need:A.slope.rem <= 0 ? "—" : A.slope.overdue ? "новый срок не задан" : nb(A.slope.need,1) + " м²/сут.",
+   rate:weeklyRateText(A.slope.r7 * 7, "м²") + " (7 сут.)",
+   need:weeklyRateText(A.slope.need_week, "м²"),
    pd:dfull(A.slope.deadline),
    eta:A.slope.rem <= 0 ? "выполнено" : A.slope.eta7 ? dfull(A.slope.eta7) : "—",
-   cls:A.slope.rem <= 0 ? "ok" : A.slope.overdue ? "crit" : A.slope.r7 >= A.slope.need ? "ok" : "warn",
+   cls:A.slope.rem <= 0 ? "ok" : A.slope.overdue ? "crit" : A.slope.need_week != null && A.slope.r7 * 7 >= A.slope.need_week ? "ok" : "warn",
    ev:A.slope.rem <= 0 ? "Выполнено" : A.slope.overdue ? "Срок истёк"
       : A.slope.eta7 ? slipTag(Math.round((tms(A.slope.eta7) - tms(A.slope.deadline)) / DAY))
       : "темпа нет"},
   {n:"Устройство форшахты", c:"--s2", plan:nb(A.fs.total,2) + " м³", fact:nb(A.fs.fact,2) + " м³",
    dev:A.fs.rem > 0 ? "остаток " + nb(A.fs.rem,1) + " м³" : "выполнено полностью", days:"—",
-   rate:"—", need:A.fs.rem > 0 ? "1 захватка" : "—", pd:"—",
+   rate:"—", need:"—", pd:"—",
    eta:A.fs.rem > 0 ? "в плане" : "выполнена", cls:"ok",
    ev:A.fs.rem > 0 ? "Последняя захватка" : "Выполнена"},
 ];
@@ -2517,11 +2525,11 @@ const sched = [
 if(A.nag) sched.push({n:"Откос: укрепление нагелями", c:"--s7", plan:"—",
   fact:fmt(A.nag.fact) + " м²",
   dev:A.nag.rem > 0 ? "остаток " + fmt(A.nag.rem) + " м²" : "выполнено полностью", days:"—",
-  rate:nb(A.nag.r7,1) + " м²/сут. (7 сут.)",
-  need:A.nag.rem <= 0 ? "—" : A.nag.overdue ? "новый срок не задан" : nb(A.nag.need,1) + " м²/сут.",
+  rate:weeklyRateText(A.nag.r7 * 7, "м²") + " (7 сут.)",
+  need:weeklyRateText(A.nag.need_week, "м²"),
   pd:dfull(A.nag.deadline),
   eta:A.nag.rem <= 0 ? "выполнено" : A.nag.eta7 ? dfull(A.nag.eta7) : "—",
-  cls:A.nag.rem <= 0 ? "ok" : A.nag.overdue ? "crit" : A.nag.r7 >= A.nag.need ? "ok" : "warn",
+  cls:A.nag.rem <= 0 ? "ok" : A.nag.overdue ? "crit" : A.nag.need_week != null && A.nag.r7 * 7 >= A.nag.need_week ? "ok" : "warn",
   ev:A.nag.rem <= 0 ? "Выполнено"
     : A.nag.overdue ? "Срок истёк"
     : A.nag.eta7 ? slipTag(Math.round((tms(A.nag.eta7) - tms(A.nag.deadline)) / DAY))
@@ -2661,7 +2669,12 @@ function renderMasterSchedule(){
   };
   const factTxt = (w, f) => (num(f.fact, w.unit) || "—") + " / " + num(w.total, w.unit) + " " + f.u +
     (f.pct == null ? "" : " · " + nb(f.pct, 1) + " %");
-  const endTxt = w => w.end.length > 1 ? dfull(w.end[0]) + " → " + dfull(w.end[w.end.length - 1]) : w.end.length ? dfull(w.end[0]) : "—";
+  const endTxt = w => w.end.length > 1 && w.daily !== "bns_list"
+    ? dfull(w.end[0]) + " → " + dfull(w.end.at(-1)) : dfull(w.end.at(-1));
+  const needTxt = (w, f) => {
+    const rate = f.fact == null ? null : requiredPerWeek(w.total - f.fact, w.latest.d, w.end.at(-1));
+    return rate == null ? "" : weeklyRateText(rate, f.u);
+  };
 
   /* --- сетка (компьютер) --- */
   const months = []; idx.forEach(i => { const m = W[i].m; if(!months.length || months[months.length-1].m !== m) months.push({m, n:1, i}); else months[months.length-1].n++; });
@@ -2678,7 +2691,7 @@ function renderMasterSchedule(){
       (num(w[k][i], w.unit) || "—") + " " + f.u +
       (k === "plan" && w.crew_p[i] != null ? " · " + w.crew_p[i] + " чел." : "");
     const name = `<td class="ms-name${f.done ? " ms-done" : ""}" rowspan="2" title="${(w.note ? w.note + ". " : "") + factTxt(w, f) + " · " + (f.done ? "выполнено полностью" : "план на " + dshort(wkEnd(cur - 1)) + " — " + num(f.planTd, w.unit) +
-      (f.dev < 0 ? ", отставание " + num(-f.dev, w.unit) : "")) + " · окончание " + endTxt(w)}"><span class="ms-nm">${w.name}</span></td>`;
+      (f.dev < 0 ? ", отставание " + num(-f.dev, w.unit) : "")) + " · окончание " + endTxt(w) + (needTxt(w, f) ? " · требуется " + needTxt(w, f) : "")}"><span class="ms-nm">${w.name}</span></td>`;
     h += `<tr class="ms-plan">${name}<td class="ms-pf">план</td>` + idx.map(i =>
       `<td class="ms-c${w.plan[i] != null ? " ms-p" : ""}${i >= cur ? " ms-fut" : ""}${i === cur ? " ms-curc" : ""}${mb(i)}${far(i)}" title="${tip(i, "plan")}">${w.plan[i] != null ? `<span>${num(w.plan[i], w.unit)}</span>` : ""}</td>`).join("") + `</tr>`;
     h += `<tr class="ms-fact"><td class="ms-pf">факт</td>` + idx.map(i => { const st = stat(w, i), fv = w.fact[i];
@@ -2709,6 +2722,7 @@ function renderMasterSchedule(){
         kv("Неделя " + wkLbl(cur), "план " + (num(w.plan[cur], w.unit) || "—") +
           (w.wtd && w.wtd[cur] ? " · факт на " + dshort(w.wtd[cur].asof) + ": " + num(w.wtd[cur].v, w.unit) : ""))}
       ${kv("Окончание", endTxt(w))}
+      ${needTxt(w, f) ? kv("Требуемый темп", needTxt(w, f)) : ""}
       <div class="ms-strip">${strip.map(i => { const p = w.plan[i] || 0, fv = w.fact[i] || 0, st = stat(w, i);
         const showF = (i < cur && (fv || st === "miss")) || (i === cur && w.fact[i] != null);
         return `<div class="ms-wk${i === cur ? " cur" : ""}"><strong>${showF ? num(fv, w.unit) + (i === cur && p ? "/" + num(p, w.unit) : "") : i >= cur && p ? num(p, w.unit) : ""}</strong>
@@ -2865,10 +2879,10 @@ if(A.bns.days > 0 || A.bns.dev < 0) risks.push(
    "Высокий", "--serious",
    "Факт " + A.bns.fact + " при плане " + nb(A.bns.plan,0) + " на " + dfull(A.period.to) + ". По накопительному плану " +
    A.bns.fact + " " + plural(A.bns.fact,"свая","сваи","свай") + " требовалось устроить к " + dfull(A.bns.plan_date) +
-   ". Для завершения к плановому сроку " + dfull(T.bns_deadline) + " требуется " + nb(A.bns.need_week,1) +
-   " свай/нед.; лучшая достигнутая неделя — " + (A.bns.best_week ?? "—") + ", фактический темп за период — " + nb(A.bns.rate_week,1) + ". " +
+   ". " + (A.bns.need_week == null ? "" : "До " + dfull(A.bns.target_date) + " требуется " + weeklyRateText(A.bns.need_week, "свай") + ". ") +
+   "Фактический темп за период " + weeklyRateText(A.bns.rate_week, "свай") + ", лучшая неделя " + (A.bns.best_week ?? "—") + ". " +
    (A.bns.suspended ? "Прогноз завершения: " + BNS_NO_ETA + "."
-     : A.bns.eta_src ? "Прогноз завершения " + bnsEtaTxt(A.bns) + " — позже планового срока на " + nSut(Math.max(0, A.bns.slip_plan)) + "."
+     : A.bns.eta_src ? "Прогноз завершения " + bnsEtaTxt(A.bns) + "."
      : "Прогноз " + dfull(A.bns.eta_plan) + " — при выполнении недельного графика, включая усиление до " +
        A.bns.peak_week + " " + plural(A.bns.peak_week,"сваи","свай","свай") + "/нед. на " + A.bns.peak_n + " " +
        plural(A.bns.peak_n,"неделе","неделях","неделях") + " " + dshort(A.bns.peak_from) + "–" + dshort(A.bns.peak_to) + ".")]);
@@ -2914,17 +2928,17 @@ if(A.cages.spare != null && A.cages.spare < A.bns.plan_week){
 /* Нагели — своё условие: запись живёт, пока срок под угрозой по этой
    части раздела. Сетка и нагели закрываются независимо, поэтому и риски
    по ним независимые: одна часть может идти в графике, другая стоять. */
-if(A.nag && A.nag.rem > 0 && (A.nag.overdue || A.nag.r7 < A.nag.need)) risks.push(
+if(A.nag && A.nag.rem > 0 && (A.nag.overdue || A.nag.need_week != null && A.nag.r7 * 7 < A.nag.need_week)) risks.push(
   A.nag.overdue
     ? ["Откос · нагели: срок " + dshort(A.nag.deadline) + " истёк", "Высокий", "--crit",
        "Срок " + dfull(A.nag.deadline) + " наступил при остатке " + fmt(A.nag.rem) + " м² из " + fmt(A.nag.total) +
        ". Темп за 7 суток " + nb(A.nag.r7,1) + " м²/сут. Требуется решение о новом сроке завершения."]
     : ["Откос · нагели: темп ниже требуемого", "Средний", "--warn",
        "Факт " + fmt(A.nag.fact) + " из " + fmt(A.nag.total) + " м², за 7 суток " + nb(A.nag.r7,1) +
-       " м²/сут. при необходимых " + nb(A.nag.need,1) + " до " + dshort(A.nag.deadline) +
+       " м²/сут. при необходимых " + weeklyRateText(A.nag.need_week, "м²") + " до " + dshort(A.nag.deadline) +
        ". Остаток " + fmt(A.nag.rem) + " м²."]);
 
-if(A.slope.rem > 0 && (A.slope.overdue || A.slope.r7 < A.slope.need)) risks.push(
+if(A.slope.rem > 0 && (A.slope.overdue || A.slope.need_week != null && A.slope.r7 * 7 < A.slope.need_week)) risks.push(
   A.slope.overdue
     ? ["Откос · сетка: срок " + dshort(A.slope.deadline) + " истёк", "Высокий", "--crit",
        "Срок " + dfull(A.slope.deadline) + " наступил при остатке " + fmt(A.slope.rem) + " м² из " + fmt(A.slope.total) +
@@ -2932,7 +2946,7 @@ if(A.slope.rem > 0 && (A.slope.overdue || A.slope.r7 < A.slope.need)) risks.push
        ". Остаток — около " + nb(A.slope.shifts,1) + " смен в режиме конца августа; требуется решение о новом сроке завершения."]
     : ["Откос · сетка: темп ниже требуемого", "Высокий", "--crit",
        "Факт за период " + nb(A.slope.avg_period,1) + " м²/сут., за 7 суток " + nb(A.slope.r7,1) +
-       " при необходимых " + nb(A.slope.need,1) + " до " + dshort(A.slope.deadline) + ". Остаток " + fmt(A.slope.rem) +
+       " при необходимых " + weeklyRateText(A.slope.need_week, "м²") + " до " + dshort(A.slope.deadline) + ". Остаток " + fmt(A.slope.rem) +
        " м² — около " + nb(A.slope.shifts,1) + " смен в режиме конца августа."]);
 
 /* Препятствие в захватке — физическая помеха, а не отставание графика:
@@ -3020,7 +3034,8 @@ if(lastRow && lastRow.drill_issue) risks.unshift(
     desc:lastRow.drill_issue,
     basis:"Сводка ТУКС-2 от " + dfull(lastRow.drill_issue_date || lastRow.d) + ".",
     impact:"За прошедший день " + (lastRow.bns_day_fact ?? "—") + " св. при плане " + (lastRow.bns_day_plan ?? "—") +
-      "; требуемый темп до " + dfull(T.bns_deadline) + " — " + nb(A.bns.need_week, 1) + " свай/нед., отставание по графику " + sutSign(A.bns.days) + ".",
+      ". Отставание по графику " + sutSign(A.bns.days) + "." +
+      (A.bns.need_week == null ? "" : " До " + dfull(A.bns.target_date) + " требуется " + weeklyRateText(A.bns.need_week, "свай") + "."),
     status:"Сроки ремонта или замены установок в сводке не указаны.",
     actions:"Получить от подрядчика решение по ремонту или замене буровых установок со сроками; подтвердить восстановление работы трёх установок.",
     control:""}]);
@@ -3043,11 +3058,11 @@ if(T.bns_total > BNS_TOTAL_0) risks.push(
     basis:"РД на " + T.bns_total + " свай (сводки ТУКС-2 с " + dfull(T.bns_total_rd_from) + "); подтверждение состава объёма 26.11.2026.",
     impact:"Факт " + A.bns.fact + " шт. — " + nb(A.bns.fact / T.bns_total * 100, 1) + " %, остаток " + (T.bns_total - A.bns.fact) +
       " шт. Дополнительные " + (T.bns_total - BNS_TOTAL_0) + " свай в утверждённый график не включены. " +
-      (A.bns.eta_src === "schedule" ? "Прогноз завершения по сводному графику — " + dfull(A.bns.eta_plan) + "."
-        : "Ожидаемое завершение " + dfull(A.bns.eta_plan || T.bns_deadline) + " под новый объём не подтверждено."),
+      (A.bns.plan_deadline == null ? "Срок по сводному графику — " + dfull(A.bns.target_date) + "."
+        : "Ожидаемое завершение " + dfull(A.bns.eta_plan || A.bns.target_date) + " под новый объём не подтверждено."),
     status:bnsPlanRdNote,
     actions:"Получить детальный график производства БНС на " + T.bns_total + " свай и подтвердить срок завершения.",
-    control:"Плановое завершение БНС — " + dfull(T.bns_deadline) + "."}]);
+    control:"Срок завершения БНС — " + dfull(A.bns.target_date) + "."}]);
 
 /* Распорная система — объём для контроля готовности не задан. */
 if(lastRow && lastRow.strut_posts) risks.push(
@@ -3077,8 +3092,8 @@ if(A.bns.fact < T.bns_total && bnsStall(lastRow)){
      desc:"Прироста свай нет после сводки от " + dfull(since.d) + " (факт " + since.bns_rep + " шт. из " + T.bns_total + ").",
      basis:"Сводка от " + dfull(lastRow.d) + ": «" + lastRow.bns_status.replace(/\.$/, "") + "».",
      impact:"Отставание по утверждённому графику " + sutSign(A.bns.days) + ", по объёму " + nb(A.bns.short,0) + " " +
-       plural(A.bns.short,"свая","сваи","свай") + "; до планового срока " + dfull(T.bns_deadline) + " остаётся " +
-       (T.bns_total - A.bns.fact) + " шт., требуемый темп " + nb(A.bns.need_week,1) + " свай/нед.",
+       plural(A.bns.short,"свая","сваи","свай") + ". Остаток " + A.bns.rem + " шт." +
+       (A.bns.need_week == null ? "" : " До " + dfull(A.bns.target_date) + " требуется " + weeklyRateText(A.bns.need_week, "свай") + "."),
      status:(lastRow.bns_release ? lastRow.bns_release + " " : "") + "Дата возобновления не указана" +
        (lastRow.tech && lastRow.tech.drill && lastRow.drill_active != null
          ? "; буровых установок " + lastRow.tech.drill + ", работает " + lastRow.drill_active + " — наличие техники не подтверждает устройство свай" : "") +
@@ -3086,7 +3101,7 @@ if(A.bns.fact < T.bns_total && bnsStall(lastRow)){
      actions:lastRow.bns_release
        ? "Подтвердить документ о снятии моратория, дату начала работ и график по разрешённым сваям; получить уточнённые расчётные параметры и решение по остальным сваям."
        : "Получить результаты повторных испытаний, заключение лаборатории и уточнённые расчётные параметры свайного основания; подтвердить дату возобновления.",
-     control:"Плановое завершение БНС — " + dfull(T.bns_deadline) + "."}]);
+     control:"Срок завершения БНС — " + dfull(A.bns.target_date) + "."}]);
 }
 
 /* БНС — сводный факт и поимённый перечень расходятся. */
@@ -3171,7 +3186,8 @@ function buildCH(){
         "План — недельный график 10.08–06.12.2026 на " + bnsTotal + " свай, включая " + T.tested + " испытательных. ") +
         "Факт " + A.bns.fact + " при плане " + nb(A.bns.plan,0) + ": отставание по объёму " + nb(A.bns.short,0) +
         " " + plural(A.bns.short,"свая","сваи","свай") + ", по графику " + sutSign(A.bns.days) +
-        " (объём " + A.bns.fact + " свай график требовал к " + dfull(A.bns.plan_date) + "). Плановое завершение " + dfull(T.bns_deadline) + ". " +
+        " (объём " + A.bns.fact + " свай график требовал к " + dfull(A.bns.plan_date) + "). " +
+        (A.bns.need_week == null ? "" : "До " + dfull(A.bns.target_date) + " требуется " + weeklyRateText(A.bns.need_week, "свай") + ". ") +
         (A.bns.suspended ? "Прогноз завершения: " + BNS_NO_ETA + ", пунктир прогноза не строится."
                          : "Пунктир после отчётной даты — прогноз " + bnsEtaTxt(A.bns) + "."),
    forecast:{factKey:"bns_rep", eta:() => A.bns.eta_plan, target:bnsTotal, token:"--s4", k:"bns"},
@@ -4540,7 +4556,8 @@ function renderReport(rp){
       <td class="num">${v.total && v.fact != null ? nb(v.fact/v.total*100,1)+" %" : "—"}</td>
     </tr>`).join("");
   const pileSummary = volumes.some(v => v.key === "bns_rep")
-    ? `<p class="report-pile"><b>БНС.</b> Выполнено ${a.bns.fact} из ${bnsTotalForDate(rp.repDate)} свай. Отставание от накопительного плана ${nb(Math.max(0,a.bns.short))} шт. Ожидаемое завершение ${bnsEtaTxt(a.bns)}.</p>`
+    ? `<p class="report-pile"><b>БНС.</b> Выполнено ${a.bns.fact} из ${bnsTotalForDate(rp.repDate)} свай. Отставание от накопительного плана ${nb(Math.max(0,a.bns.short))} шт. Ожидаемое завершение ${bnsEtaTxt(a.bns)}.${
+        a.bns.need_week == null ? "" : " Требуемый темп до " + dfull(a.bns.target_date) + " — " + weeklyRateText(a.bns.need_week, "свай") + "."}</p>`
     : "";
   document.getElementById("report-sub").textContent =
     "Работы за " + dfull(p.from) + " — " + dfull(p.to) + " · отчёт от " + dfull(rp.repDate);
