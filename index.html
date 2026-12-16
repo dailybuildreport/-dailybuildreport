@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <!-- Версия приложения. Меняется при каждой публикации: по ней установленная
      на iPhone web-app понимает, что вышла новая версия, и обновляется сама. -->
-<meta name="app-version" content="2026.12.16.3">
+<meta name="app-version" content="2026.12.16.4">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Daily Build</title>
 <!-- Фирменный знак Daily Build. Пути относительные (./) — сайт работает и в корне домена,
@@ -1215,6 +1215,64 @@ html{scrollbar-gutter:stable}
 
 /* Журнал: с колонкой нового раздела таблице нужно больше ширины. */
 #log{min-width:1392px !important}
+
+/* ---------- динамика ресурсов ---------- */
+.crew-meta{position:relative}
+.crew-meta dt{padding-right:21px}
+.crew-trigger{position:absolute; inset:0; border:0; border-radius:inherit; background:transparent;
+  color:inherit; cursor:pointer; padding:0}
+.crew-trigger svg{position:absolute; top:10px; right:12px; width:17px; height:17px}
+.crew-trigger:hover{background:rgba(255,255,255,.09)}
+.crew-trigger:focus-visible{outline:2px solid currentColor; outline-offset:3px}
+.statusbar .sb-crew{font-family:inherit; background:none; border:0; border-radius:var(--r-sm); padding:4px;
+  cursor:pointer; text-decoration:underline; text-underline-offset:3px}
+.statusbar .sb-crew:hover{background:var(--surface-2); color:var(--ink)}
+.resource-dialog{width:min(840px,calc(100% - 24px)); max-width:none; max-height:calc(100vh - 24px);
+  max-height:calc(100dvh - 24px); padding:0; border:0; border-radius:var(--r-md);
+  background:var(--surface); color:var(--ink); box-shadow:0 20px 60px rgba(0,0,0,.24); overflow:auto;
+  overscroll-behavior:contain}
+.resource-dialog::backdrop{background:rgba(10,15,26,.55)}
+body:has(.resource-dialog[open]){overflow:hidden}
+.resource-head{display:flex; align-items:center; justify-content:space-between; gap:12px;
+  padding:12px 20px; border-bottom:1px solid var(--line); background:var(--surface);
+  position:sticky; top:0; z-index:3}
+.resource-head h2{font-size:20px; line-height:1.2}
+.resource-head form{margin:0; flex:none}
+.resource-close{height:44px; padding:0 12px}
+.resource-content{padding:16px 20px 20px}
+.resource-controls{display:flex; gap:10px 14px; align-items:end; flex-wrap:wrap}
+.resource-controls label{display:grid; gap:4px; font-size:12px; font-weight:550; color:var(--ink-2)}
+.resource-controls label[hidden],.resource-details[hidden],.resource-legend[hidden]{display:none}
+.resource-controls select{font:500 14px var(--font-ui); color:var(--ink); background:var(--surface);
+  border:1px solid var(--line-strong); border-radius:var(--r-sm); min-height:44px; max-width:100%;
+  padding:6px 24px 6px 9px}
+.resource-controls select:focus-visible,.resource-close:focus-visible,.sb-crew:focus-visible,
+.resource-details summary:focus-visible{outline:2px solid var(--accent); outline-offset:2px}
+.resource-chart{margin-top:14px; min-height:36px}
+.resource-chart svg{display:block; width:100%; height:auto; font:11px var(--font-ui)}
+.resource-chart text{fill:var(--ink-2)}
+.resource-caption{font-size:12px; color:var(--ink-2); min-height:18px}
+.resource-legend{display:flex; flex-wrap:wrap; gap:4px 18px; list-style:none; padding:0; margin:9px 0 15px}
+.resource-legend li{display:flex; align-items:center; gap:6px; font-size:12px; color:var(--ink-2)}
+.resource-legend i{width:14px; border-top:2px solid var(--series)}
+.resource-legend i.dashed{border-top-style:dashed}
+.resource-legend b{color:var(--ink)}
+.resource-details{border-top:1px solid var(--line)}
+.resource-details summary{cursor:pointer; font-weight:600; padding:12px 0; min-height:44px}
+.resource-details table{width:100%; font-variant-numeric:tabular-nums}
+.resource-details th,.resource-details td{padding:8px; white-space:normal; text-align:right}
+.resource-details :is(th,td):first-child{text-align:left; white-space:nowrap; padding-left:0}
+@media (max-width:560px){
+  .resource-head{padding:10px 12px}
+  .resource-head h2{font-size:17px}
+  .resource-content{padding:12px}
+  .resource-controls{display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px}
+  #resource-tech-label{grid-column:1/-1; grid-row:2}
+  .resource-controls select{width:100%}
+  .resource-legend{gap:4px 10px}
+  .resource-details table{min-width:300px}
+}
+@media print{.resource-dialog,.crew-trigger{display:none !important}}
 </style>
 </head>
 <body data-view="overview">
@@ -1278,7 +1336,15 @@ html{scrollbar-gutter:stable}
           </div>
           <dl class="stamp-meta">
             <div><dt>Отчётная дата</dt><dd class="mono" id="m-date"></dd></div>
-            <div><dt>Численность, чел./сут</dt><dd class="mono" id="m-crew">59 (ИТР 10 / раб. 49)</dd></div>
+            <div class="crew-meta">
+              <dt>Численность, чел./сут</dt><dd class="mono" id="m-crew"></dd>
+              <button type="button" class="crew-trigger" data-open-resources aria-haspopup="dialog"
+                      aria-controls="resource-dialog" aria-label="Открыть динамику численности и ресурсов">
+                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M3 3v14h14M6 13l4-4 3 2 4-5"/>
+                </svg>
+              </button>
+            </div>
           </dl>
         </header>
 
@@ -1518,6 +1584,40 @@ html{scrollbar-gutter:stable}
   <nav class="botnav" aria-label="Разделы"><ul id="bot-nav"></ul></nav>
 
 </div>
+
+<dialog id="resource-dialog" class="resource-dialog" aria-labelledby="resource-title">
+  <header class="resource-head">
+    <h2 id="resource-title">Численность и ресурсы</h2>
+    <form method="dialog"><button class="btn-ghost resource-close" autofocus>Закрыть</button></form>
+  </header>
+  <div class="resource-content">
+    <div class="resource-controls">
+      <label>Показатель
+        <select id="resource-group">
+          <option value="crew">Численность</option>
+          <option value="tech">Строительная техника</option>
+          <option value="trucks">Самосвалы</option>
+          <option value="cages">Армокаркасы БНС</option>
+        </select>
+      </label>
+      <label id="resource-tech-label" hidden>Вид техники <select id="resource-tech"></select></label>
+      <label>Период
+        <select id="resource-period">
+          <option value="7">7 дней</option>
+          <option value="30" selected>30 дней</option>
+          <option value="0">Весь период</option>
+        </select>
+      </label>
+    </div>
+    <div id="resource-chart" class="resource-chart"></div>
+    <p id="resource-caption" class="resource-caption" role="status"></p>
+    <ul class="resource-legend" id="resource-legend" aria-label="Показатели на последнюю дату"></ul>
+    <details class="resource-details" id="resource-details">
+      <summary>Данные по датам</summary>
+      <div class="scroll"><table id="resource-table" aria-label="Ресурсы по датам выполнения работ"></table></div>
+    </details>
+  </div>
+</dialog>
 
 <script>
 const APP_VERSION = document.querySelector('meta[name="app-version"]')?.content || "0";
@@ -4012,7 +4112,7 @@ function renderStatus(){
       : met("СВГ", A.dw.dev, "sb-dw", Number.isInteger(A.dw.dev) ? 0 : 1, true)) +
     `<span class="sb-m sb-opt">Откос<b>${nb(A.slope.fact / A.slope.total * 100, 1)} %</b></span>` +
     `<span class="sb-m">Прогноз БНС<b>${A.bns.suspended ? "не определён" : dfull(A.bns.eta_plan)}</b></span>` +
-    met("Чел./сут", crew, "sb-crew", 0, false).replace('class="sb-m"', 'class="sb-m sb-opt"') +
+    '<button type="button" class="sb-m sb-opt sb-crew" data-open-resources aria-haspopup="dialog" aria-controls="resource-dialog" aria-label="Открыть динамику численности и ресурсов. Численность ' + crew + ' чел./сут">Чел./сут <b>' + nb(crew) + '</b></button>' +
     `<span class="sb-right"><span class="sb-upd">обновлено ${dfull(last.d)}</span></span>`;
   document.getElementById("statusbar").style.setProperty("--lvl", "var(" + st[0] + ")");
 }
@@ -4210,6 +4310,131 @@ const techOf = r => r && r.tech ? r.tech : null;
 const techText = t => t ? Object.entries(t).filter(([, v]) => v)
   .map(([k, v]) => (TECH_LABELS[k] || k) + " — " + v + " ед.").join(", ") : null;
 const techSum = t => t ? Object.values(t).reduce((a, b) => a + b, 0) : null;
+
+/* Динамика строится из тех же ежедневных сводок, что и журнал. */
+function setupResourceDialog(){
+  const dialog = document.getElementById("resource-dialog");
+  const group = document.getElementById("resource-group");
+  const period = document.getElementById("resource-period");
+  const tech = document.getElementById("resource-tech");
+  const techLabel = document.getElementById("resource-tech-label");
+  const chart = document.getElementById("resource-chart");
+  const caption = document.getElementById("resource-caption");
+  const legend = document.getElementById("resource-legend");
+  const table = document.getElementById("resource-table");
+  const details = document.getElementById("resource-details");
+  const techNames = {...TECH_LABELS, truck_crane:"автокраны грузоподъёмностью 70 т"};
+  Object.entries(techNames).forEach(([key, label]) => {
+    const option = document.createElement("option");
+    option.value = key;
+    option.textContent = label[0].toUpperCase()+label.slice(1);
+    tech.appendChild(option);
+  });
+  const total = (...values) => values.every(Number.isFinite) ? values.reduce((a,b) => a+b,0) : null;
+  const measures = {
+    crew:r => [
+      ["Всего",total(r.itr_d,r.itr_n,r.wrk_d,r.wrk_n)],
+      ["Рабочие",total(r.wrk_d,r.wrk_n)],
+      ["ИТР",total(r.itr_d,r.itr_n)]
+    ],
+    tech:r => [
+      [tech.value === "drill" ? "На площадке" : techNames[tech.value], r.tech?.[tech.value]],
+      ...(tech.value === "drill" ? [["В работе",r.drill_active]] : [])
+    ],
+    trucks:r => [["День",r.trk_d],["Ночь",r.trk_n]],
+    cages:r => [
+      ["Поступило с завода",r.cages],
+      ["Свободный запас",cageSpare(r.cages,r.bns_list)],
+      ["В работе",r.cages_in_work]
+    ]
+  };
+  const colors = ["var(--accent)","var(--s2)","var(--s3)"];
+  const dashes = ["","5 4","2 3"];
+  const display = (value, unit = "") => Number.isFinite(value)
+    ? fmt(value, Number.isInteger(value) ? 0 : 1) + (unit ? " "+unit : "") : "—";
+
+  function render(){
+    const unit = group.value === "crew" ? "чел." : group.value === "cages" ? "шт." : "ед.";
+    const after = period.value === "0" ? R[0].wp_end : iso(tms(last.wp_end) - (+period.value - 1)*DAY);
+    const rows = R.filter(r => r.wp_end >= after).map(r => ({
+      r, date:r.wp_end, values:measures[group.value](r)
+    }));
+    techLabel.hidden = group.value !== "tech";
+    const latest = rows[rows.length-1];
+    const values = rows.flatMap(row => row.values.map(([,v]) => v)).filter(Number.isFinite);
+    chart.replaceChildren();
+    details.hidden = values.length === 0;
+    legend.hidden = values.length === 0;
+    if(!values.length){
+      caption.textContent = "За выбранный период данных нет. Выберите другой период или показатель.";
+      return;
+    }
+    const width = Math.max(240, chart.clientWidth || 700);
+    const height = width < 440 ? 155 : 215;
+    const inset = {left:34,right:18,top:9,bottom:24};
+    const right = width - inset.right, bottom = height - inset.bottom;
+    const first = tms(after), end = tms(latest.date);
+    const x = t => first === end ? (inset.left + right)/2 : inset.left + (t-first)/(end-first)*(right-inset.left);
+    const step = Math.max(1, Math.ceil(Math.max(0,...values)/4));
+    const min = Math.min(0,Math.floor(Math.min(...values)/step)*step);
+    const max = step*4;
+    const y = v => bottom - (v-min)/(max-min)*(bottom-inset.top);
+    const svg = el("svg",{viewBox:"0 0 "+width+" "+height,role:"img","aria-label":group.options[group.selectedIndex].text+" по датам выполнения работ"});
+    for(let v=min;v<=max;v+=step){
+      svg.appendChild(el("line",{x1:inset.left,x2:right,y1:y(v),y2:y(v),stroke:"var(--line-strong)"}));
+      const label = el("text",{x:inset.left-8,y:y(v)+4,"text-anchor":"end"});
+      label.textContent = display(v);
+      svg.appendChild(label);
+    }
+    const ticks = [...new Set([first, ...((end-first)/DAY>=6 ? [tms(iso(first+(end-first)/2))] : []),end])];
+    ticks.forEach((value,i) => {
+      const label = el("text",{x:x(value),y:height-4,"text-anchor":ticks.length===1 ? "middle" : i===0 ? "start" : i===ticks.length-1 ? "end" : "middle"});
+      label.textContent = dshort(iso(value));
+      svg.appendChild(label);
+    });
+    latest.values.forEach((_,i) => {
+      let path = "", connected = false;
+      const dots = [];
+      rows.forEach(row => {
+        const [name,value] = row.values[i];
+        if(!Number.isFinite(value)){ connected = false; return; }
+        const cx = x(tms(row.date)), cy = y(value);
+        path += (connected ? " L" : " M")+cx.toFixed(1)+" "+cy.toFixed(1);
+        connected = true;
+        const dot = el("circle",{cx,cy,r:rows.length>40 ? 2 : 3.1,fill:colors[i],stroke:"var(--surface)","stroke-width":1});
+        const title = el("title");
+        title.textContent = dfull(row.date)+" · "+name+" "+display(value,unit);
+        dot.appendChild(title);
+        dots.push(dot);
+      });
+      if(path) svg.appendChild(el("path",{d:path,fill:"none",stroke:colors[i],"stroke-width":2,"stroke-dasharray":dashes[i]}));
+      svg.append(...dots);
+    });
+    chart.appendChild(svg);
+    caption.textContent = "Даты выполнения работ · "+dfull(after)+" — "+dfull(latest.date);
+    legend.innerHTML = latest.values.map(([name,value],i) =>
+      '<li><i class="'+(i ? "dashed" : "")+'" style="--series:'+colors[i]+'"></i>'+name+' <b>'+display(value,unit)+'</b></li>').join("");
+    const extraStaff = group.value === "crew" ? ["ИТР день / ночь","Рабочие день / ночь"] : [];
+    const headers = [...latest.values.map(([name]) => name),...extraStaff];
+    table.innerHTML = '<thead><tr><th scope="col">Дата работ</th>'+headers.map(name => '<th scope="col">'+name+'</th>').join("")+
+      "</tr></thead><tbody>"+rows.slice().reverse().map(({r,date,values:metrics}) => {
+        const cells = metrics.map(([,v]) => display(v));
+        if(extraStaff.length) cells.push(display(r.itr_d)+" / "+display(r.itr_n),display(r.wrk_d)+" / "+display(r.wrk_n));
+        return '<tr><th scope="row">'+dfull(date)+'</th>'+cells.map(value => '<td>'+value+'</td>').join("")+'</tr>';
+      }).join("")+"</tbody>";
+  }
+
+  [group,period,tech].forEach(control => control.addEventListener("change",render));
+  document.addEventListener("click", event => {
+    if(!event.target.closest("[data-open-resources]") || dialog.open) return;
+    dialog.showModal();
+    render();
+  });
+  const observer = new ResizeObserver(() => { if(dialog.open) render(); });
+  observer.observe(dialog.querySelector(".resource-controls"));
+}
+setupResourceDialog();
+
 const repRowsIn = (from, to) => R.filter(r => r.wp_end >= from && r.wp_start <= to);
 /* даты подачи, которые внутри периода работ пропущены (сводка не подавалась) */
 function missedReports(rows){
